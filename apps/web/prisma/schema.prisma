@@ -1,0 +1,128 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  ACCOUNTANT
+  AUDITOR
+}
+
+enum Currency {
+  USD
+  EUR
+  GBP
+  JPY
+  INR
+}
+
+enum EntryStatus {
+  PENDING
+  APPROVED
+  FLAGGED
+  REJECTED
+}
+
+enum Direction {
+  DEBIT
+  CREDIT
+}
+
+model Organization {
+  id        String    @id @default(cuid())
+  name      String
+  createdAt DateTime  @default(now())
+  users     User[]
+  accounts  Account[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  passwordHash String
+  role         Role         @default(AUDITOR)
+  orgId        String
+  org          Organization @relation(fields: [orgId], references: [id])
+  sessions     Session[]
+  actions      AuditLog[]
+
+  @@index([orgId])
+}
+
+model Session {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshToken String    @unique
+  expiresAt    DateTime
+  revokedAt    DateTime?
+
+  @@index([userId, revokedAt])
+}
+
+model Account {
+  id       String        @id @default(cuid())
+  orgId    String
+  org      Organization  @relation(fields: [orgId], references: [id])
+  name     String
+  currency Currency
+  code     String
+  entries  LedgerEntry[]
+
+  @@unique([orgId, code])
+  @@index([orgId, currency])
+}
+
+model LedgerEntry {
+  id           String      @id @default(cuid())
+  accountId    String
+  account      Account     @relation(fields: [accountId], references: [id])
+  reference    String      @unique
+  direction    Direction
+  status       EntryStatus @default(PENDING)
+  currency     Currency
+  amountMinor  BigInt
+  fxRateToBase Decimal     @db.Decimal(18, 8)
+  baseMinor    BigInt
+  counterparty String
+  category     String
+  occurredAt   DateTime
+  createdAt    DateTime    @default(now())
+  version      Int         @default(0)
+  auditLogs    AuditLog[]
+
+  @@index([accountId, occurredAt(sort: Desc), id(sort: Desc)])
+  @@index([status, currency])
+  @@index([accountId, status, occurredAt(sort: Desc)])
+}
+
+model IdempotencyKey {
+  key          String   @id
+  userId       String
+  requestHash  String
+  responseBody Json?
+  statusCode   Int?
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id         String      @id @default(cuid())
+  entryId    String
+  entry      LedgerEntry @relation(fields: [entryId], references: [id])
+  actorId    String
+  actor      User        @relation(fields: [actorId], references: [id])
+  fromStatus EntryStatus
+  toStatus   EntryStatus
+  reason     String?
+  createdAt  DateTime    @default(now())
+
+  @@index([entryId, createdAt(sort: Desc)])
+}
